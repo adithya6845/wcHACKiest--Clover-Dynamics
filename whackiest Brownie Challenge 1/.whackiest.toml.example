@@ -1,0 +1,40 @@
+# Copy to .whackiest.toml at your repository root and adjust.
+# Every value is optional — whackiest works with zero configuration.
+
+[commit]
+enabled = true
+# Show the review menu when a terminal is available (pre-commit).
+interactive = true
+# false: messages without a prefix get one automatically.
+# true:  the commit is rejected until a wHACKiest prefix is used.
+strict = false
+# Add a bullet list of changed files below the subject.
+include_body = true
+# "auto"   -> use the LLM when OPENAI_API_KEY is set
+# "always" -> require the LLM (fails open to heuristics if it errors)
+# "never"  -> heuristics only
+use_llm = "auto"
+model = "gpt-4o-mini"
+max_description = 72
+# Classify merge commits too (off by default).
+handle_merges = false
+
+[readme]
+enabled = true
+# Auto-detected when empty (PROBLEM_STATEMENT.md, PROBLEM.md, docs/problem.md, ...)
+problem_statement = ""
+use_llm = "auto"
+model = "gpt-4o-mini"
+output = "README.md"
+backup = true
+# Sections copied verbatim from the previous README when they are not
+# regenerated. Project-specific custom sections are preserved as well.
+preserve_headings = [
+  "contributing",
+  "code of conduct",
+  "license",
+  "acknowledgements",
+  "credits",
+  "authors",
+  "citation",
+]

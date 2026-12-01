@@ -1,0 +1,57 @@
+name: Personalized README
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - "README.md"
+      - ".whackiest/README.previous.md"
+  workflow_dispatch:
+    inputs:
+      problem_statement:
+        description: "Path to the hackathon problem statement"
+        required: false
+        default: ""
+      model:
+        description: "Model to use for generation"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: whackiest-readme
+  cancel-in-progress: true
+
+jobs:
+  readme:
+    # Commit with "[skip-readme]" in the message to opt out of a single run.
+    if: ${{ !contains(github.event.head_commit.message || '', '[skip-readme]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check for the API key
+        id: key
+        run: echo "present=${{ secrets.OPENAI_API_KEY != '' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate and commit README
+        if: ${{ steps.key.outputs.present == 'true' }}
+        uses: ./
+        with:
+          openai_api_key: ${{ secrets.OPENAI_API_KEY }}
+          problem_statement: ${{ github.event.inputs.problem_statement || 'PROBLEM_STATEMENT.md' }}
+          model: ${{ github.event.inputs.model || 'gpt-4o-mini' }}
+
+      - name: Missing API key
+        if: ${{ steps.key.outputs.present != 'true' }}
+        run: echo "::notice::Add an OPENAI_API_KEY repository secret to enable README generation."

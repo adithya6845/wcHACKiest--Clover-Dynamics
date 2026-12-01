@@ -357,7 +357,7 @@ async function pollBolnaExecution(executionId, customerId) {
         // Also sync with Python FastAPI backend so bolna_calls & transcript extraction run
         try {
           const pyPort = process.env.PORT || '8080';
-          await fetch(`http://127.0.0.1:${pyPort}/api/bolna/call/${executionId}?sync=true`).catch(() => {});
+          await fetch(`http://127.0.0.1:${pyPort}/api/bolna/call/${executionId}?sync=true&customer_id=${encodeURIComponent(customerId)}`).catch(() => {});
         } catch (_) {}
 
         await runCollectionsExclusive(async () => {

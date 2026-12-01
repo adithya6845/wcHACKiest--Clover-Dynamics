@@ -47,3 +47,5 @@ tunnel.log
 frontend/node_modules/
 frontend/.next/
 catboost_info/
+**/.venv/
+**/.pytest_cache/

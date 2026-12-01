@@ -770,6 +770,11 @@ Extract the collection outcome. Return strictly valid JSON (no markdown):
         notes=f"Voice call collection update ({execution_id[:8] if execution_id else 'call'})"
     )
 
+    try:
+        _sync_collections_calls_excel()
+    except Exception:
+        pass
+
     if outcome in ("promise_to_pay", "payment_claimed", "disputed", "callback_requested", "refused_to_pay"):
         try:
             node_port = os.environ.get("NODE_PORT", "3000").strip()
@@ -791,12 +796,17 @@ Extract the collection outcome. Return strictly valid JSON (no markdown):
             pass
 
 
-def process_bolna_execution_update(execution_id: str, data: dict) -> dict:
+def process_bolna_execution_update(execution_id: str, data: dict, customer_id: str = "") -> dict:
     conn = get_db()
     cur = conn.cursor()
     
     cur.execute("SELECT * FROM bolna_calls WHERE execution_id = ?", (execution_id,))
     row = cur.fetchone()
+    resolved_customer_id = (
+        (customer_id or "").strip()
+        or (row["customer_id"] if row and row["customer_id"] else "")
+        or str((data.get("user_data") or {}).get("customer_id") or "").strip()
+    )
     
     status = data.get("status") or "completed"
     
@@ -877,16 +887,18 @@ def process_bolna_execution_update(execution_id: str, data: dict) -> dict:
                 transcript = COALESCE(?, transcript), summary = COALESCE(?, summary),
                 promise_date = COALESCE(?, promise_date), amount_agreed = COALESCE(?, amount_agreed),
                 dispute_flag = ?, callback_needed = ?, risk_score = ?, risk_tier = ?,
-                follow_up_reminder = ?, raw_payload = ?, updated_at = ?
+                follow_up_reminder = ?, raw_payload = ?, updated_at = ?,
+                customer_id = COALESCE(NULLIF(customer_id, ''), ?)
             WHERE execution_id = ?
         """, (
             status, duration, recording_url, transcript, summary,
             promise_date, amount_agreed, dispute_flag, callback_needed,
             risk_score, risk_tier, follow_up_reminder, json.dumps(data), now_str,
+            resolved_customer_id or None,
             execution_id
         ))
     else:
-        cust_id = data.get("customer_id") or data.get("user_data", {}).get("customer_id")
+        cust_id = resolved_customer_id or data.get("customer_id") or data.get("user_data", {}).get("customer_id")
         inv_id = data.get("user_data", {}).get("invoice_id", "")
         cur.execute("""
             INSERT INTO bolna_calls (
@@ -2427,8 +2439,279 @@ async def bolna_webhook(request: Request):
         "data": result
     })
 
+_TRANSCRIPT_TRANSLATION_CACHE: dict[str, str] = {}
+
+
+@app.post("/api/bolna/translate-transcript")
+def api_translate_transcript(req: dict):
+    text = str(req.get("transcript") or "").strip()
+    if not text:
+        return JSONResponse({"translated": ""})
+    cache_key = str(hash(text))
+    if cache_key in _TRANSCRIPT_TRANSLATION_CACHE:
+        return JSONResponse({"translated": _TRANSCRIPT_TRANSLATION_CACHE[cache_key]})
+    sys_prompt = (
+        "Translate the following Hindi/Hinglish/regional customer support call transcript into clear, natural English. "
+        "Keep speaker labels (e.g., Meera (Agent): / Customer:) on separate lines. Return ONLY the translated transcript."
+    )
+    translated = format_with_nvidia(sys_prompt, text)
+    if not translated:
+        translated = call_gemma(sys_prompt, text)
+    final_text = translated.strip() if translated else text
+    _TRANSCRIPT_TRANSLATION_CACHE[cache_key] = final_text
+    return JSONResponse({"translated": final_text})
+
+
+def _sync_collections_calls_excel() -> tuple[str, int]:
+    """Sync customer calls, promises, and transcripts into data/collections_calls.xlsx (with lock-safe fallback)."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+
+    data_dir = os.path.join(DATA_DIR, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    target_path = os.path.join(data_dir, "collections_calls.xlsx")
+    fallback_path = os.path.join(data_dir, "collections_calls_latest.xlsx")
+    collections_path = os.path.join(data_dir, "collections.xlsx")
+
+    # Collect call records keyed by ExecutionId from CollectionsLog + bolna_calls
+    records: dict[str, dict] = {}
+    if os.path.exists(collections_path):
+        cwb = openpyxl.load_workbook(collections_path, data_only=True)
+        if "CollectionsLog" in cwb.sheetnames:
+            ws = cwb["CollectionsLog"]
+            for row in ws.iter_rows(min_row=2, values_only=True):
+                ex_id = str(row[16] or "").strip() if len(row) > 16 else ""
+                if not ex_id:
+                    continue
+                rec = records.setdefault(ex_id, {
+                    "Timestamp": str(row[0] or ""),
+                    "ExecutionId": ex_id,
+                    "CustomerID": str(row[1] or ""),
+                    "CustomerName": str(row[2] or ""),
+                    "InvoiceID": str(row[3] or ""),
+                    "Phone": "",
+                    "CallStatus": str(row[14] or ""),
+                    "DurationSec": row[15] or 0,
+                    "Outcome": str(row[4] or ""),
+                    "AmountPromised": row[5] if row[5] is not None else "",
+                    "PromiseDate": str(row[6] or ""),
+                    "PaymentMode": str(row[8] or ""),
+                    "Notes": str(row[13] or ""),
+                    "Transcript": str(row[19] or "") if len(row) > 19 else "",
+                    "Source": str(row[18] or "") if len(row) > 18 else "bolna",
+                })
+                # Prefer non-generic outcome & latest values
+                if row[0]:
+                    rec["Timestamp"] = str(row[0])
+                if row[4] and str(row[4]) not in ("call_started", "call_completed_no_outcome"):
+                    rec["Outcome"] = str(row[4])
+                if row[5] not in (None, ""):
+                    rec["AmountPromised"] = row[5]
+                if row[6]:
+                    rec["PromiseDate"] = str(row[6])
+                if row[8]:
+                    rec["PaymentMode"] = str(row[8])
+                if row[13]:
+                    rec["Notes"] = str(row[13])
+                if row[14]:
+                    rec["CallStatus"] = str(row[14])
+                if row[15]:
+                    rec["DurationSec"] = row[15]
+                if len(row) > 19 and row[19]:
+                    rec["Transcript"] = str(row[19])
+
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT execution_id, customer_id, customer_name, invoice_id, phone_number, status, conversation_duration, promise_date, amount_agreed, transcript, created_at FROM bolna_calls WHERE customer_id IS NOT NULL AND customer_id NOT LIKE 'OWNER%' AND customer_id NOT LIKE 'SUPPLIER%' ORDER BY id DESC"
+        ).fetchall()
+        for r in rows:
+            ex_id = str(r["execution_id"] or "").strip()
+            if not ex_id:
+                continue
+            rec = records.setdefault(ex_id, {
+                "Timestamp": str(r["created_at"] or "")[:19].replace("T", " "),
+                "ExecutionId": ex_id,
+                "CustomerID": str(r["customer_id"] or ""),
+                "CustomerName": str(r["customer_name"] or ""),
+                "InvoiceID": str(r["invoice_id"] or ""),
+                "Phone": str(r["phone_number"] or ""),
+                "CallStatus": str(r["status"] or ""),
+                "DurationSec": r["conversation_duration"] or 0,
+                "Outcome": "promise_to_pay" if r["promise_date"] else "call_completed",
+                "AmountPromised": r["amount_agreed"] or "",
+                "PromiseDate": str(r["promise_date"] or ""),
+                "PaymentMode": "",
+                "Notes": "",
+                "Transcript": str(r["transcript"] or ""),
+                "Source": "bolna_db",
+            })
+            if not rec["Phone"] and r["phone_number"]:
+                rec["Phone"] = str(r["phone_number"])
+            if not rec["Transcript"] and r["transcript"]:
+                rec["Transcript"] = str(r["transcript"])
+            if not rec["DurationSec"] and r["conversation_duration"]:
+                rec["DurationSec"] = r["conversation_duration"]
+    finally:
+        conn.close()
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "CustomerCalls"
+    headers = [
+        "Timestamp", "ExecutionId", "CustomerID", "CustomerName", "InvoiceID",
+        "Phone", "CallStatus", "DurationSec", "Outcome", "AmountPromised",
+        "PromiseDate", "PaymentMode", "Notes", "Transcript", "Source"
+    ]
+    ws.append(headers)
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1E293B")
+
+    sorted_recs = sorted(records.values(), key=lambda x: x["Timestamp"], reverse=True)
+    for rec in sorted_recs:
+        ws.append([rec[h] for h in headers])
+
+    saved_path = target_path
+    try:
+        wb.save(target_path)
+    except PermissionError:
+        wb.save(fallback_path)
+        saved_path = fallback_path
+    return saved_path, len(sorted_recs)
+
+
+def _close_excel_workbook_if_open(filepath: str) -> None:
+    """Close a specific workbook in Microsoft Excel on Windows if it is locking writes."""
+    if os.name != "nt":
+        return
+    import subprocess
+    ps_script = f"""
+    try {{
+        $excel = [Runtime.InteropServices.Marshal]::GetActiveObject("Excel.Application")
+        foreach ($wb in @($excel.Workbooks)) {{
+            if ($wb.FullName -ieq "{filepath}") {{
+                $wb.Close($false)
+            }}
+        }}
+    }} catch {{}}
+    """
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], timeout=5, capture_output=True)
+    except Exception:
+        pass
+
+
+@app.post("/api/bolna/open-calls-excel")
+def api_open_calls_excel():
+    target_path = os.path.join(DATA_DIR, "data", "collections_calls.xlsx")
+    try:
+        saved_path, row_count = _sync_collections_calls_excel()
+    except PermissionError:
+        saved_path = target_path
+        row_count = 0
+    if os.path.normcase(saved_path) != os.path.normcase(target_path) and os.name == "nt":
+        _close_excel_workbook_if_open(target_path)
+        saved_path, row_count = _sync_collections_calls_excel()
+    opened_locally = False
+    if os.name == "nt":
+        try:
+            os.startfile(saved_path)
+            opened_locally = True
+        except Exception:
+            opened_locally = False
+    return JSONResponse({
+        "status": "success",
+        "path": saved_path,
+        "rows": row_count,
+        "opened_locally": opened_locally,
+        "download_url": "/api/bolna/download-calls-excel",
+    })
+
+
+@app.get("/api/bolna/download-calls-excel")
+def api_download_calls_excel():
+    saved_path, _ = _sync_collections_calls_excel()
+    return FileResponse(
+        saved_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename="collections_calls.xlsx",
+    )
+
+
+@app.get("/calls-excel")
+def api_view_calls_excel():
+    """Live web spreadsheet view of data/collections_calls.xlsx with one-click .xlsx download."""
+    import html as html_lib
+    import openpyxl
+    from fastapi.responses import HTMLResponse
+
+    saved_path, row_count = _sync_collections_calls_excel()
+    wb = openpyxl.load_workbook(saved_path, data_only=True)
+    ws = wb["CustomerCalls"]
+    all_rows = list(ws.iter_rows(values_only=True))
+    headers = [str(h or "") for h in (all_rows[0] if all_rows else [])]
+    body_rows = all_rows[1:] if len(all_rows) > 1 else []
+
+    th_html = "".join(f"<th>{html_lib.escape(h)}</th>" for h in headers)
+    tr_html = []
+    for row in body_rows:
+        tds = []
+        for idx, val in enumerate(row):
+            txt = "" if val is None else str(val)
+            if idx == len(headers) - 2 and len(txt) > 120:  # Transcript column
+                tds.append(f"<td><details><summary>View ({len(txt)} chars)</summary><pre>{html_lib.escape(txt)}</pre></details></td>")
+            else:
+                tds.append(f"<td>{html_lib.escape(txt)}</td>")
+        tr_html.append("<tr>" + "".join(tds) + "</tr>")
+
+    page = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Katha AI — Collections Calls Excel</title>
+  <style>
+    body {{ margin:0; font-family:Inter,system-ui,sans-serif; background:#0f172a; color:#f8fafc; padding:20px; }}
+    .topbar {{ display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px; }}
+    .title {{ font-size:1.25rem; font-weight:700; }}
+    .sub {{ font-size:0.82rem; color:#94a3b8; }}
+    .actions {{ display:flex; gap:10px; }}
+    .btn {{ padding:8px 14px; border-radius:8px; text-decoration:none; font-size:0.85rem; font-weight:600; cursor:pointer; border:none; }}
+    .btn-dl {{ background:#10b981; color:#fff; }}
+    .btn-back {{ background:#1e293b; color:#cbd5e1; border:1px solid #334155; }}
+    .wrap {{ overflow:auto; border:1px solid #334155; border-radius:10px; max-height:82vh; }}
+    table {{ width:100%; border-collapse:collapse; font-size:0.8rem; }}
+    th {{ position:sticky; top:0; background:#1e293b; color:#93c5fd; text-align:left; padding:10px; border-bottom:1px solid #334155; white-space:nowrap; }}
+    td {{ padding:8px 10px; border-bottom:1px solid #1e293b; vertical-align:top; color:#e2e8f0; }}
+    tr:hover td {{ background:rgba(59,130,246,0.06); }}
+    pre {{ white-space:pre-wrap; font-family:inherit; margin:6px 0 0 0; max-width:420px; color:#cbd5e1; }}
+    summary {{ cursor:pointer; color:#60a5fa; font-weight:600; }}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <div class="title">📊 Collections &amp; Customer Calls Sheet (<code>data/collections_calls.xlsx</code>)</div>
+      <div class="sub">{row_count} total call records synced live</div>
+    </div>
+    <div class="actions">
+      <a class="btn btn-dl" href="/api/bolna/download-calls-excel">⬇ Download .xlsx</a>
+      <a class="btn btn-back" href="/">← Back to Dashboard</a>
+    </div>
+  </div>
+  <div class="wrap">
+    <table>
+      <thead><tr>{th_html}</tr></thead>
+      <tbody>{"".join(tr_html)}</tbody>
+    </table>
+  </div>
+</body>
+</html>"""
+    return HTMLResponse(page)
+
+
 @app.get("/api/bolna/call/{execution_id}")
-def api_get_bolna_call(execution_id: str, sync: bool = True):
+def api_get_bolna_call(execution_id: str, sync: bool = True, customer_id: str = ""):
     """Get call details, transcript, recording, and promise date. Auto-syncs from Bolna if still active."""
     conn = get_db()
     cur = conn.cursor()
@@ -2455,7 +2738,7 @@ def api_get_bolna_call(execution_id: str, sync: bool = True):
                 )
                 if resp.status_code == 200:
                     remote_data = resp.json()
-                    process_bolna_execution_update(execution_id, remote_data)
+                    process_bolna_execution_update(execution_id, remote_data, customer_id=customer_id)
                     conn = get_db()
                     cur = conn.cursor()
                     cur.execute("SELECT * FROM bolna_calls WHERE execution_id = ?", (execution_id,))

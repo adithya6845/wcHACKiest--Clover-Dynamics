@@ -3235,9 +3235,14 @@ function openCollectionsAgentModal(d) {
             
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
               <h4 style="margin:0; font-size:0.95rem; font-weight:600; color:#f8fafc;">Customer List</h4>
-              <button id="btnRefreshCollections" title="Refresh all collections records" style="background:#1e293b; color:#38bdf8; border:1px solid rgba(56,189,248,0.3); padding:4px 10px; border-radius:6px; font-size:0.75rem; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:6px; transition:all 0.2s;">
-                <i class="fas fa-sync-alt"></i> Refresh
-              </button>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <button id="btnOpenCallsExcel" title="Sync & open customer calls Excel sheet" style="background:#064e3b; color:#34d399; border:1px solid rgba(16,185,129,0.4); padding:4px 10px; border-radius:6px; font-size:0.75rem; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:6px; transition:all 0.2s;">
+                  <i class="fas fa-file-excel"></i> Open Calls Excel
+                </button>
+                <button id="btnRefreshCollections" title="Refresh all collections records" style="background:#1e293b; color:#38bdf8; border:1px solid rgba(56,189,248,0.3); padding:4px 10px; border-radius:6px; font-size:0.75rem; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:6px; transition:all 0.2s;">
+                  <i class="fas fa-sync-alt"></i> Refresh
+                </button>
+              </div>
             </div>
             
             <div style="display:flex; gap:6px; margin-bottom:12px;">
@@ -3263,21 +3268,26 @@ function openCollectionsAgentModal(d) {
           </div>
           
           <!-- Right: Customer Details -->
-          <div style="flex:1; background:#0f172a; border-radius:8px; border:1px solid #334155; padding:16px; display:flex; flex-direction:column; justify-content:space-between;">
-            <div>
-              <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px;">
+          <div style="flex:1; min-width:300px; max-height:76vh; overflow-y:auto; background:#0f172a; border-radius:8px; border:1px solid #334155; padding:16px; display:flex; flex-direction:column; gap:14px;">
+            <div style="display:flex; flex-direction:column;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
                 <div>
                   <h4 id="colDetailsName" style="margin:0 0 4px 0; font-size:1.05rem; font-weight:600; color:#f8fafc;">Customer Details - (Select Customer)</h4>
                   <span id="colDetailsOutstanding" style="font-size:0.75rem; color:#94a3b8;">Outstanding: <strong>--</strong> · <strong>-- days overdue</strong></span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px;">
+                  <button id="btnCustomerExcel" title="Open Collections Calls Excel Sheet" style="background:#064e3b; color:#34d399; border:1px solid rgba(16,185,129,0.4); padding:4px 8px; border-radius:4px; cursor:pointer; font-size:0.72rem; font-weight:600; display:flex; align-items:center; gap:4px;"><i class="fas fa-file-excel"></i> Excel</button>
                   <button id="btnRefreshCustomerDetails" title="Refresh this customer" style="background:#1e293b; color:#38bdf8; border:1px solid #334155; padding:4px 8px; border-radius:4px; cursor:pointer; font-size:0.75rem; display:flex; align-items:center; gap:4px;"><i class="fas fa-sync-alt"></i></button>
                   <span id="colDetailsRisk" style="background:rgba(239,68,68,0.1); color:#ef4444; font-size:0.7rem; padding:4px 8px; border-radius:4px; font-weight:600; display:none;">High Risk</span>
                 </div>
               </div>
               
-              <h5 style="margin:0 0 8px 0; font-size:0.8rem; color:#94a3b8; border-bottom:1px solid #334155; padding-bottom:8px;">Recent Timeline</h5>
-              <div id="colDetailsTimeline" style="font-size:0.75rem; color:#cbd5e1; display:flex; flex-direction:column; gap:12px; margin-bottom:20px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin:0 0 8px 0; border-bottom:1px solid #334155; padding-bottom:8px;">
+                <h5 style="margin:0; font-size:0.8rem; color:#94a3b8;">Recent Timeline</h5>
+                <div id="colTranscriptDropdownWrap"></div>
+              </div>
+              <div id="colTranscriptPanelWrap" style="display:none; margin-bottom:10px;"></div>
+              <div id="colDetailsTimeline" style="max-height:190px; overflow-y:auto; padding-right:6px; font-size:0.75rem; color:#cbd5e1; display:flex; flex-direction:column; gap:12px;">
                 <p style="color:#64748b;">Please select a customer to view timeline.</p>
               </div>
             </div>
@@ -3314,7 +3324,34 @@ function openCollectionsAgentModal(d) {
     $('closeCollectionsModalBtn').onclick = () => { modal.style.display = 'none'; cleanupCollectionsTimers(); };
     modal.onclick = (e) => { if (e.target === modal) { modal.style.display = 'none'; cleanupCollectionsTimers(); } };
 
-    // Refresh Buttons (Manual + Auto)
+    // Refresh & Open Excel Buttons
+    const openCallsExcelHandler = async (btnEl) => {
+      const orig = btnEl.innerHTML;
+      btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Syncing...';
+      btnEl.disabled = true;
+      try {
+        const r = await fetch('/api/bolna/open-calls-excel', { method: 'POST' });
+        const data = await r.json();
+        if (r.ok && data.status === 'success') {
+          window.open('/calls-excel', '_blank');
+          showToast('success', 'Calls Excel Updated', `Synced ${data.rows} calls to collections_calls.xlsx`);
+        } else {
+          showToast('error', 'Excel Sync Error', data.message || 'Could not update Excel.');
+        }
+      } catch (err) {
+        showToast('error', 'Excel Sync Error', 'Failed to reach server.');
+      } finally {
+        btnEl.innerHTML = orig;
+        btnEl.disabled = false;
+      }
+    };
+
+    const btnOpenExcel = $('btnOpenCallsExcel');
+    if (btnOpenExcel) btnOpenExcel.onclick = () => openCallsExcelHandler(btnOpenExcel);
+
+    const btnCustExcel = $('btnCustomerExcel');
+    if (btnCustExcel) btnCustExcel.onclick = () => openCallsExcelHandler(btnCustExcel);
+
     const btnRefAll = $('btnRefreshCollections');
     if (btnRefAll) {
       btnRefAll.onclick = async () => {
@@ -3769,8 +3806,8 @@ function openCollectionsAgentModal(d) {
           });
         }
 
-        // Render timeline HTML (promises & commitments only) + Call Transcript dropdown
-        let html = events.map(ev => `
+        // Render timeline HTML (promises & commitments only)
+        timelineContainer.innerHTML = events.map(ev => `
           <div style="display:flex; gap:12px;">
             <span style="color:#64748b; width:45px;">${ev.date}</span>
             <div style="flex:1;">
@@ -3780,27 +3817,97 @@ function openCollectionsAgentModal(d) {
           </div>
         `).join('');
 
-        html += `<div id="colTranscriptDropdownWrap" style="margin-top:6px;"></div>`;
-        timelineContainer.innerHTML = html;
+        const dropWrap = $('colTranscriptDropdownWrap');
+        const panelWrap = $('colTranscriptPanelWrap');
+        const keepOpen = window.__transcriptOpenCustId === item.CustomerID;
+        if (dropWrap) dropWrap.innerHTML = '';
+        if (panelWrap && !keepOpen) {
+          panelWrap.innerHTML = '';
+          panelWrap.style.display = 'none';
+        }
+
+        window.__translatedTranscriptCache = window.__translatedTranscriptCache || {};
 
         const renderTranscriptDropdown = (list) => {
-          const wrap = $('colTranscriptDropdownWrap');
-          if (!wrap || !list.length) return;
-          wrap.innerHTML = `
-            <details style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:8px 10px;">
-              <summary style="cursor:pointer; font-weight:600; color:#93c5fd; font-size:0.75rem; outline:none;">
-                📞 Call Transcript (${list.length})
-              </summary>
-              <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px; max-height:180px; overflow-y:auto;">
-                ${list.map(t => `
-                  <div style="border-top:1px solid #1e293b; padding-top:6px;">
-                    <div style="color:#94a3b8; font-size:0.7rem; margin-bottom:4px;">${t.date}${t.duration ? ` · ${t.duration}s` : ''}</div>
-                    <pre style="margin:0; white-space:pre-wrap; font-family:inherit; font-size:0.72rem; color:#e2e8f0; line-height:1.45;">${t.transcript}</pre>
-                  </div>
-                `).join('')}
-              </div>
-            </details>
+          if (!dropWrap || !panelWrap || !list.length) return;
+          const isOpenNow = window.__transcriptOpenCustId === item.CustomerID;
+          dropWrap.innerHTML = `
+            <button id="btnToggleTranscripts" type="button" style="background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); color:#93c5fd; border-radius:6px; padding:3px 9px; font-size:0.72rem; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+              📞 Call Transcript (${list.length}) <span id="transcriptCaret">${isOpenNow ? '▴' : '▾'}</span>
+            </button>
           `;
+
+          const drawPanelBody = () => {
+            panelWrap.innerHTML = `
+              <div style="background:rgba(15,23,42,0.85); border:1px solid #334155; border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px; max-height:200px; overflow-y:auto;">
+                ${list.map((t, i) => {
+                  const cachedEn = window.__translatedTranscriptCache[t.transcript];
+                  const showOrig = window.__transcriptShowOriginal === true;
+                  const displayTxt = (!showOrig && cachedEn) ? cachedEn : t.transcript;
+                  const isTranslating = !showOrig && !cachedEn && /[^\x00-\x7F]/.test(t.transcript);
+                  return `
+                    <div style="${i > 0 ? 'border-top:1px solid #1e293b; padding-top:6px;' : ''}">
+                      <div style="display:flex; justify-content:space-between; align-items:center; color:#94a3b8; font-size:0.7rem; margin-bottom:4px;">
+                        <span>${t.date}${t.duration ? ` · ${t.duration}s` : ''}</span>
+                        ${cachedEn ? `<button type="button" class="btn-lang-toggle" style="background:none; border:none; color:#60a5fa; font-size:0.68rem; cursor:pointer; padding:0;">${showOrig ? 'Show English' : 'Show Original'}</button>` : ''}
+                      </div>
+                      <pre style="margin:0; white-space:pre-wrap; font-family:inherit; font-size:0.72rem; color:#e2e8f0; line-height:1.45;">${isTranslating ? 'Translating transcript to English...' : displayTxt}</pre>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+            panelWrap.querySelectorAll('.btn-lang-toggle').forEach(btn => {
+              btn.onclick = () => {
+                window.__transcriptShowOriginal = !window.__transcriptShowOriginal;
+                drawPanelBody();
+              };
+            });
+          };
+
+          drawPanelBody();
+          panelWrap.style.display = isOpenNow ? 'block' : 'none';
+
+          const ensureTranslations = () => {
+            list.forEach(t => {
+              if (!window.__translatedTranscriptCache[t.transcript] && /[^\x00-\x7F]/.test(t.transcript)) {
+                fetch('/api/bolna/translate-transcript', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ transcript: t.transcript })
+                })
+                  .then(r => r.ok ? r.json() : null)
+                  .then(res => {
+                    if (res && res.translated) {
+                      window.__translatedTranscriptCache[t.transcript] = res.translated;
+                      if (window.__transcriptOpenCustId === item.CustomerID) drawPanelBody();
+                    }
+                  })
+                  .catch(() => {});
+              }
+            });
+          };
+
+          if (isOpenNow) ensureTranslations();
+
+          const toggleBtn = $('btnToggleTranscripts');
+          if (toggleBtn) {
+            toggleBtn.onclick = () => {
+              const currentlyOpen = window.__transcriptOpenCustId === item.CustomerID;
+              if (currentlyOpen) {
+                window.__transcriptOpenCustId = null;
+                panelWrap.style.display = 'none';
+                const caret = $('transcriptCaret');
+                if (caret) caret.textContent = '▾';
+              } else {
+                window.__transcriptOpenCustId = item.CustomerID;
+                panelWrap.style.display = 'block';
+                const caret = $('transcriptCaret');
+                if (caret) caret.textContent = '▴';
+                ensureTranslations();
+              }
+            };
+          }
         };
 
         if (transcriptEntries.length > 0) {
