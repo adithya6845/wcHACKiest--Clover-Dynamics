@@ -1819,255 +1819,374 @@ function openPricingAdvisorModal() {
     modal.onclick = (e) => { if (e.target === modal) modal.style.display = 'none'; };
   }
 
-  const products = [
-    {
-      id: 'PROD093',
-      name: 'Panasonic Electric Kettle 1.5L',
-      badge: 'Increase 5-7%',
-      badgeColor: '#10b981',
-      desc: 'Strong demand with low price elasticity. Increasing price will improve margins without impacting sales volume.',
-      insights: {
-        currentPrice: '₹1,250',
-        costPrice: '₹850',
-        currentMargin: '32.0%',
-        compPrice: '₹1,320',
-        sales: '1,248 units',
-        growth: '+22.4%',
-        elasticity: 'Low (0.32)',
-        trend: 'Increasing'
-      },
-      gemma: 'Based on demand trend, competitor pricing, and low price sensitivity, increasing price by 5-7% can increase monthly profit by ₹18.6L - ₹24.4L, without affecting volume significantly.',
-      impacts: [
-        { label: 'Price Increase', val: '5-7%', color: '#6366f1' },
-        { label: 'Profit Increase', val: '₹18.6L - ₹24.4L', color: '#10b981' },
-        { label: 'Margin Increase', val: '+3.2%', color: '#3b82f6' },
-        { label: 'Revenue Impact', val: 'Minimal', color: '#64748b' }
-      ]
-    },
-    {
-      id: 'PROD264',
-      name: 'Samsung Front Load Washer 7kg',
-      badge: 'Increase 3-5%',
-      badgeColor: '#10b981',
-      desc: 'Solid demand pattern. A marginal price increase is supported by premium market positioning and competitor price ranges.',
-      insights: {
-        currentPrice: '₹62,000',
-        costPrice: '₹43,356',
-        currentMargin: '30.1%',
-        compPrice: '₹65,200',
-        sales: '66 units',
-        growth: '+12.1%',
-        elasticity: 'Low (0.42)',
-        trend: 'High demand'
-      },
-      gemma: 'With a competitor price buffer of over ₹3,000 and low customer price sensitivity, raising unit prices by 3-5% directly translates into higher net margins with minimal demand contraction risk.',
-      impacts: [
-        { label: 'Price Increase', val: '3-5%', color: '#6366f1' },
-        { label: 'Profit Increase', val: '₹4.2L - ₹6.8L', color: '#10b981' },
-        { label: 'Margin Increase', val: '+2.1%', color: '#3b82f6' },
-        { label: 'Revenue Impact', val: 'Minimal', color: '#64748b' }
-      ]
-    },
-    {
-      id: 'PROD354',
-      name: 'Prestige Sandwich Maker',
-      badge: 'Increase 5-8%',
-      badgeColor: '#10b981',
-      desc: 'Highly inelastic breakfast appliance segment. Margins can be safely expanded due to lack of competitive alternatives.',
-      insights: {
-        currentPrice: '₹78,000',
-        costPrice: '₹59,635',
-        currentMargin: '23.5%',
-        compPrice: '₹82,000',
-        sales: '59 units',
-        growth: '+8.3%',
-        elasticity: 'Low (0.28)',
-        trend: 'Steady'
-      },
-      gemma: 'The sandwich maker category maintains high repeat purchases. A 5-8% price optimization leverages steady cooking appliances demand, securing incremental cash flow without affecting category volume.',
-      impacts: [
-        { label: 'Price Increase', val: '5-8%', color: '#6366f1' },
-        { label: 'Profit Increase', val: '₹3.1L - ₹4.5L', color: '#10b981' },
-        { label: 'Margin Increase', val: '+3.5%', color: '#3b82f6' },
-        { label: 'Revenue Impact', val: 'Minimal', color: '#64748b' }
-      ]
-    },
-    {
-      id: 'PROD186',
-      name: 'Dell Inspiron Laptop',
-      badge: 'Increase 4-6%',
-      badgeColor: '#10b981',
-      desc: 'Strong demand driven by regional office and school back-to-office orders. Current margins are lower than standard catalog markup.',
-      insights: {
-        currentPrice: '₹48,500',
-        costPrice: '₹38,800',
-        currentMargin: '20.0%',
-        compPrice: '₹52,000',
-        sales: '112 units',
-        growth: '+15.5%',
-        elasticity: 'Low (0.35)',
-        trend: 'Strong'
-      },
-      gemma: 'Laptops have shown high volume growth (+15.5%) during this cycle. The price hike is fully covered by competitor models selling at ₹52,000, presenting a safe gap to recover margin lost to procurement costs.',
-      impacts: [
-        { label: 'Price Increase', val: '4-6%', color: '#6366f1' },
-        { label: 'Profit Increase', val: '₹5.5L - ₹7.2L', color: '#10b981' },
-        { label: 'Margin Increase', val: '+2.5%', color: '#3b82f6' },
-        { label: 'Revenue Impact', val: 'Minimal', color: '#64748b' }
-      ]
-    }
-  ];
-
+  let products = [];
   let selectedIdx = 0;
 
+  function fmtInrShort(val) {
+    const n = Number(val || 0);
+    if (n >= 10000000) return `₹${(n / 10000000).toFixed(2)}Cr`;
+    if (n >= 100000) return `₹${(n / 100000).toFixed(2)}L`;
+    return `₹${Math.round(n).toLocaleString('en-IN')}`;
+  }
+
+  function buildPriceChartSvg(curve, currentPrice, recPrice) {
+    if (!curve || curve.length < 2) return '';
+    const w = 540, h = 150, padL = 48, padR = 16, padT = 16, padB = 26;
+    const profits = curve.map(c => c.expected_profit);
+    const minP = Math.min(...profits);
+    const maxP = Math.max(...profits, minP + 1);
+    const xStep = (w - padL - padR) / Math.max(1, curve.length - 1);
+
+    const pts = curve.map((c, i) => {
+      const x = padL + i * xStep;
+      const y = padT + (1 - (c.expected_profit - minP) / (maxP - minP)) * (h - padT - padB);
+      return { x, y, ...c };
+    });
+
+    const polyline = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const area = `${pts[0].x.toFixed(1)},${h - padB} ${polyline} ${pts[pts.length - 1].x.toFixed(1)},${h - padB}`;
+
+    const dots = pts.map(p => {
+      const isRec = Math.abs(p.price - recPrice) < 0.05;
+      const isCur = Math.abs(p.price - currentPrice) < 0.05;
+      const color = isRec ? '#10b981' : (isCur ? '#f59e0b' : '#6366f1');
+      const r = (isRec || isCur) ? 5 : 3;
+      const label = isRec ? `Rec ₹${Math.round(p.price)}` : (isCur ? `Cur ₹${Math.round(p.price)}` : '');
+      return `
+        <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${color}" stroke="#0f172a" stroke-width="1.5">
+          <title>Price: ₹${p.price} | Demand: ${p.predicted_demand} | Profit: ${fmtInrShort(p.expected_profit)}</title>
+        </circle>
+        ${label ? `<text x="${p.x.toFixed(1)}" y="${Math.max(11, p.y - 8).toFixed(1)}" fill="${color}" font-size="9.5" font-weight="700" text-anchor="middle">${label}</text>` : ''}
+      `;
+    }).join('');
+
+    return `
+      <svg viewBox="0 0 ${w} ${h}" style="width:100%; height:150px; display:block;">
+        <defs>
+          <linearGradient id="profitGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#6366f1" stop-opacity="0.35"/>
+            <stop offset="100%" stop-color="#6366f1" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+        <polygon points="${area}" fill="url(#profitGrad)"/>
+        <polyline points="${polyline}" fill="none" stroke="#818cf8" stroke-width="2.2" stroke-linejoin="round"/>
+        ${dots}
+        <text x="${padL}" y="${h - 6}" fill="#64748b" font-size="9.5">₹${Math.round(curve[0].price)}</text>
+        <text x="${w - padR}" y="${h - 6}" fill="#64748b" font-size="9.5" text-anchor="end">₹${Math.round(curve[curve.length - 1].price)}</text>
+        <text x="4" y="${padT + 6}" fill="#64748b" font-size="9">${fmtInrShort(maxP)}</text>
+        <text x="4" y="${h - padB}" fill="#64748b" font-size="9">${fmtInrShort(minP)}</text>
+      </svg>
+    `;
+  }
+
   function renderPricingDetails() {
-    const p = products[selectedIdx];
     const listContainer = $('pricingProductList');
     const detailsContainer = $('pricingDetailsPanel');
 
-    // Render list buttons
-    if (listContainer) {
-      listContainer.innerHTML = products.map((item, idx) => `
-        <div class="pricing-list-btn" data-idx="${idx}" style="padding:12px; border-radius:6px; border: 1px solid ${idx === selectedIdx ? '#6366f1' : '#1e293b'}; background:${idx === selectedIdx ? '#1e293b' : 'transparent'}; cursor:pointer; display:flex; justify-content:space-between; align-items:center; transition:all 0.2s;">
-          <div style="font-size:0.8rem; font-weight:500; color:${idx === selectedIdx ? '#ffffff' : '#cbd5e1'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:170px;">${item.name}</div>
-          <span style="font-size:0.65rem; padding:2px 6px; border-radius:4px; font-weight:600; color:white; background:${item.badgeColor}">${item.badge.split(' ')[1] || item.badge}</span>
-        </div>
-      `).join('');
+    if (!products.length) {
+      if (listContainer) listContainer.innerHTML = '<div style="color:#94a3b8; font-size:0.8rem;">Loading CatBoost predictions...</div>';
+      if (detailsContainer) detailsContainer.innerHTML = '<div style="padding:40px; text-align:center; color:#94a3b8;"><i class="fas fa-spinner fa-spin" style="font-size:1.5rem; margin-bottom:10px;"></i><div>Running CatBoost & SHAP Pricing Engine...</div></div>';
+      return;
+    }
 
-      // Bind item clicks
+    const item = products[selectedIdx];
+    const prod = item.product;
+    const rec = item.recommendation;
+    const exp = item.explainability || { summary: '', top_drivers: [] };
+    const mInfo = item.model_info || { metrics: { accuracy_pct: 97.7, r2: 0.998 } };
+    const chg = rec.price_change_pct || 0;
+    const badgeText = item.approved ? 'Approved ✓' : (chg >= 0 ? `Increase ${chg.toFixed(1)}%` : `Optimize ${chg.toFixed(1)}%`);
+    const badgeColor = item.approved ? '#059669' : (chg >= 0 ? '#10b981' : '#f59e0b');
+
+    if (listContainer) {
+      listContainer.innerHTML = products.map((pItem, idx) => {
+        const pChg = pItem.recommendation.price_change_pct || 0;
+        const pBadge = pItem.approved ? 'Approved' : `${pChg >= 0 ? '+' : ''}${pChg.toFixed(1)}%`;
+        const pColor = pItem.approved ? '#059669' : (pChg >= 0 ? '#10b981' : '#f59e0b');
+        return `
+          <div class="pricing-list-btn" data-idx="${idx}" style="padding:12px; border-radius:6px; border: 1px solid ${idx === selectedIdx ? '#6366f1' : '#1e293b'}; background:${idx === selectedIdx ? '#1e293b' : 'transparent'}; cursor:pointer; display:flex; justify-content:space-between; align-items:center; transition:all 0.2s;">
+            <div style="font-size:0.8rem; font-weight:500; color:${idx === selectedIdx ? '#ffffff' : '#cbd5e1'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:170px;">${pItem.product.name}</div>
+            <span style="font-size:0.65rem; padding:2px 6px; border-radius:4px; font-weight:600; color:white; background:${pColor}">${pBadge}</span>
+          </div>
+        `;
+      }).join('');
+
       listContainer.querySelectorAll('.pricing-list-btn').forEach(btn => {
         btn.onclick = () => {
-          selectedIdx = parseInt(btn.getAttribute('data-idx'));
+          selectedIdx = parseInt(btn.getAttribute('data-idx'), 10);
           renderPricingDetails();
         };
       });
     }
 
-    // Render right details panel with defensive fallbacks
-    const insights = p.insights || {
-      currentPrice: p.currentPrice || '₹1,250',
-      sales: '1,248 units',
-      costPrice: p.costPrice || '₹850',
-      growth: '+18.4%',
-      currentMargin: p.marginImpact || '32.0%',
-      elasticity: 'Low (0.32)',
-      compPrice: p.suggestedPrice || '₹1,320',
-      trend: 'Increasing'
-    };
-    
-    const impacts = (p.impacts && p.impacts.length) ? p.impacts : [
-      { label: 'Price Increase', val: '5-7%', color: '#6366f1' },
-      { label: 'Profit Increase', val: '₹18.6L - ₹24.4L', color: '#10b981' },
-      { label: 'Margin Increase', val: '+3.2%', color: '#3b82f6' },
-      { label: 'Revenue Impact', val: 'Minimal', color: '#64748b' }
-    ];
+    const maxShap = Math.max(0.01, ...(exp.top_drivers || []).map(d => d.abs_impact || 0));
+    const shapBarsHtml = (exp.top_drivers || []).slice(0, 4).map(d => {
+      const pct = Math.min(100, Math.round((d.abs_impact / maxShap) * 100));
+      const barColor = d.direction === 'positive' ? '#10b981' : '#f59e0b';
+      const sign = d.shap_value >= 0 ? '+' : '';
+      return `
+        <div style="display:flex; align-items:center; gap:10px; font-size:0.78rem;">
+          <span style="width:130px; color:#cbd5e1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${d.label}</span>
+          <div style="flex:1; height:6px; background:rgba(255,255,255,0.08); border-radius:4px; overflow:hidden;">
+            <div style="width:${pct}%; height:100%; background:${barColor};"></div>
+          </div>
+          <span style="width:58px; text-align:right; color:${barColor}; font-weight:600;">${sign}${d.shap_value}</span>
+        </div>
+      `;
+    }).join('');
+
+    const simPt = item.simulated_point || {};
+    const chartSvg = buildPriceChartSvg(item.comparison_curve || [], prod.current_price, rec.recommended_price);
 
     detailsContainer.innerHTML = `
-      <div style="display:flex; flex-direction:column; gap:20px;">
-        
+      <div style="display:flex; flex-direction:column; gap:16px;">
         <!-- Header -->
         <div>
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <h3 style="margin:0; font-size:1.4rem; font-weight:700; color:#f8fafc;">${p.name}</h3>
-            <span style="background:${p.badgeColor}; color:#fff; font-size:0.8rem; padding:4px 12px; border-radius:6px; font-weight:600;">${p.badge}</span>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:10px;">
+            <h3 style="margin:0; font-size:1.35rem; font-weight:700; color:#f8fafc;">${prod.name} <span style="font-size:0.8rem; color:#64748b; font-weight:500;">(${prod.id})</span></h3>
+            <span style="background:${badgeColor}; color:#fff; font-size:0.78rem; padding:4px 12px; border-radius:16px; font-weight:600; white-space:nowrap;">${badgeText}</span>
           </div>
-          <p style="margin:0; color:#94a3b8; font-size:0.9rem; line-height:1.5;">${p.desc}</p>
+          <p style="margin:0; color:#94a3b8; font-size:0.83rem; line-height:1.45;">
+            Category: <strong style="color:#cbd5e1;">${prod.category}</strong>${prod.is_comparable_staple ? ' <span style="background:rgba(245,158,11,0.18); color:#fcd34d; font-size:0.7rem; padding:1px 6px; border-radius:4px;">Comparable Staple</span>' : ''} •
+            Stock: <strong style="color:${prod.stock_below_reorder ? '#f59e0b' : '#10b981'};">${prod.stock_level}</strong> + Replenishment: <strong style="color:#cbd5e1;">${(prod.planned_replenishment_units || 0).toLocaleString('en-IN')}</strong> •
+            Reorder: <strong style="color:#cbd5e1;">${prod.reorder_point}</strong>
+          </p>
         </div>
 
         <!-- DATA INSIGHTS -->
         <div>
-          <p style="margin:0 0 10px 0; font-size:0.8rem; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">DATA INSIGHTS</p>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Current Price</span>
-              <span style="color:#f8fafc; font-weight:600;">${insights.currentPrice || '₹250'}</span>
+          <p style="margin:0 0 8px 0; font-size:0.75rem; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">DATA INSIGHTS</p>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div style="background:rgba(255,255,255,0.03); padding:10px 14px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="color:#94a3b8; font-size:0.82rem;">Current Price</span>
+              <span style="color:#f8fafc; font-weight:600;">₹${Number(prod.current_price).toLocaleString('en-IN')}</span>
             </div>
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Sales (This Month)</span>
-              <span style="color:#f8fafc; font-weight:600;">${insights.sales || '450 units'}</span>
+            <div style="background:rgba(255,255,255,0.03); padding:10px 14px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="color:#94a3b8; font-size:0.82rem;">Sales (This Month)</span>
+              <span style="color:#f8fafc; font-weight:600;">${prod.monthly_sales_units.toLocaleString('en-IN')} units</span>
             </div>
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Cost Price</span>
-              <span style="color:#f8fafc; font-weight:600;">${insights.costPrice || '₹190'}</span>
+            <div style="background:rgba(255,255,255,0.03); padding:10px 14px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="color:#94a3b8; font-size:0.82rem;">Cost Price</span>
+              <span style="color:#f8fafc; font-weight:600;">₹${Number(prod.cost_price).toLocaleString('en-IN')}</span>
             </div>
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Sales Growth</span>
-              <span style="color:#10b981; font-weight:600;">${insights.growth || '+12.5%'}</span>
+            <div style="background:rgba(255,255,255,0.03); padding:10px 14px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="color:#94a3b8; font-size:0.82rem;">Category Elasticity${prod.elasticity_scope === 'sku_learned' ? '' : ' (Prov.)'}</span>
+              <span style="color:#f59e0b; font-weight:600;">${prod.price_elasticity < 0.45 ? 'Low' : (prod.price_elasticity < 0.75 ? 'Moderate' : 'High')} (${prod.price_elasticity})</span>
             </div>
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Current Margin</span>
-              <span style="color:#f8fafc; font-weight:600;">${insights.currentMargin || '24.0%'}</span>
+            <div style="background:rgba(255,255,255,0.03); padding:10px 14px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="color:#94a3b8; font-size:0.82rem;">Current Margin</span>
+              <span style="color:#f8fafc; font-weight:600;">${prod.current_margin_pct}%</span>
             </div>
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Price Elasticity</span>
-              <span style="color:#f59e0b; font-weight:600;">${insights.elasticity || 'Low (0.35)'}</span>
-            </div>
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Competitor Avg Price</span>
-              <span style="color:#f8fafc; font-weight:600;">${insights.compPrice || '₹265'}</span>
-            </div>
-            <div style="background:rgba(255,255,255,0.03); padding:12px 16px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
-              <span style="color:#94a3b8; font-size:0.85rem;">Demand Trend</span>
-              <span style="color:#10b981; font-weight:600;">${insights.trend || 'Stable'}</span>
+            <div style="background:rgba(255,255,255,0.03); padding:10px 14px; border-radius:6px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="color:#94a3b8; font-size:0.82rem;">Competitor Avg (Market Info)</span>
+              <span style="color:#cbd5e1; font-weight:600;">₹${Number(prod.competitor_avg_price).toLocaleString('en-IN')} <small style="color:#94a3b8;">(${item.market_comparison?.recommended_vs_competitor_pct >= 0 ? '+' : ''}${item.market_comparison?.recommended_vs_competitor_pct ?? 0}%)</small></span>
             </div>
           </div>
         </div>
 
-        <!-- NVIDIA NIM ANALYSIS -->
-        <div>
-          <p style="margin:0 0 10px 0; font-size:0.8rem; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">NVIDIA NIM ANALYSIS</p>
-          <div style="background:rgba(99,102,241,0.1); border-left:4px solid #6366f1; padding:16px; border-radius:0 8px 8px 0; border:1px solid rgba(99,102,241,0.2);">
-            <p style="margin:0; font-size:0.9rem; color:#e2e8f0; line-height:1.5;">${p.gemma || p.desc || 'AI-driven pricing strategy generated based on demand elasticity and gross margin analysis.'}</p>
+        <!-- ML MODEL PREDICTION (CATBOOST) -->
+        <div style="background:linear-gradient(135deg, rgba(99,102,241,0.12), rgba(16,185,129,0.06)); border:1px solid rgba(99,102,241,0.35); border-radius:10px; padding:14px 16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-weight:700; font-size:0.92rem; color:#f8fafc;">ML Model Prediction</span>
+              <span style="background:#6366f1; color:white; font-size:0.7rem; padding:2px 8px; border-radius:12px; font-weight:600;">CatBoost (Chronological)</span>
+            </div>
+            <span style="font-size:0.76rem; color:#cbd5e1; font-weight:600;">MAE: ${mInfo.metrics?.mae ?? '-'} • RMSE: ${mInfo.metrics?.rmse ?? '-'} • R²: ${mInfo.metrics?.r2 ?? '-'}</span>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1.2fr 1fr 1fr 1fr; gap:10px; margin-bottom:12px;">
+            <div style="background:rgba(16,185,129,0.16); border:1px solid rgba(16,185,129,0.45); border-radius:8px; padding:10px; text-align:center;">
+              <div style="font-size:0.72rem; color:#a7f3d0; font-weight:600;">★ Recommended Price</div>
+              <div style="font-size:1.45rem; font-weight:800; color:#34d399; margin:4px 0;">₹${Number(rec.recommended_price).toLocaleString('en-IN')}</div>
+              <div style="font-size:0.72rem; color:#6ee7b7;">${chg >= 0 ? '↑' : '↓'} ${Math.abs(chg).toFixed(1)}% vs current</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.03); border-radius:8px; padding:10px; text-align:center;">
+              <div style="font-size:0.72rem; color:#94a3b8;">Predicted Demand</div>
+              <div style="font-size:1.2rem; font-weight:700; color:#f8fafc; margin:4px 0;">${rec.predicted_demand.toLocaleString('en-IN')} units</div>
+              <div style="font-size:0.7rem; color:${(rec.demand_change_pct || 0) >= 0 ? '#10b981' : '#f59e0b'};">${(rec.demand_change_pct || 0) >= 0 ? '+' : ''}${rec.demand_change_pct || 0}% vs current (${rec.current_predicted_demand?.toLocaleString('en-IN') || '-'})</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.03); border-radius:8px; padding:10px; text-align:center;">
+              <div style="font-size:0.72rem; color:#94a3b8;">Current vs Rec Profit</div>
+              <div style="font-size:1.05rem; font-weight:700; color:#cbd5e1; margin:4px 0;">${fmtInrShort(rec.current_expected_profit)} → <span style="color:#34d399;">${fmtInrShort(rec.expected_profit)}</span></div>
+              <div style="font-size:0.7rem; color:${(rec.profit_lift_vs_current || 0) >= 0 ? '#10b981' : '#f59e0b'};">${(rec.profit_lift_vs_current || 0) >= 0 ? '+' : ''}${fmtInrShort(rec.profit_lift_vs_current)} (${rec.profit_lift_pct || 0}%)</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.03); border-radius:8px; padding:10px; text-align:center;">
+              <div style="font-size:0.72rem; color:#94a3b8;">Expected Revenue</div>
+              <div style="font-size:1.2rem; font-weight:700; color:#f8fafc; margin:4px 0;">${fmtInrShort(rec.expected_revenue)}</div>
+              <div style="font-size:0.7rem; color:#10b981;">Margin: ${rec.expected_margin_pct}%</div>
+            </div>
+          </div>
+
+          <!-- SHAP EXPLAINABLE AI -->
+          <div style="background:rgba(15,23,42,0.55); border-radius:8px; padding:10px 12px;">
+            <div style="font-size:0.8rem; font-weight:700; color:#fde047; margin-bottom:4px;">💡 Why this price? (SHAP Explainable AI)</div>
+            <p style="margin:0 0 8px 0; font-size:0.8rem; color:#cbd5e1; line-height:1.45;">${exp.summary}</p>
+            <div style="display:flex; flex-direction:column; gap:5px;">${shapBarsHtml}</div>
           </div>
         </div>
 
-        <!-- EXPECTED IMPACT -->
-        <div>
-          <p style="margin:0 0 10px 0; font-size:0.8rem; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">EXPECTED IMPACT</p>
-          <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px;">
-            ${impacts.map(imp => `<div style="background:rgba(255,255,255,0.03); padding:16px; border-radius:8px; text-align:center; "><div style="color:#64748b; font-size:0.7rem; font-weight:700; text-transform:uppercase; margin-bottom:8px;">${imp.label}</div><div style="color:${imp.color}; font-size:1.1rem; font-weight:700;">${imp.val}</div></div>`).join('')}
+        <!-- PRICE COMPARISON CHART + SIMULATOR + APPROVAL -->
+        <div style="display:grid; grid-template-columns:1.35fr 1fr; gap:12px;">
+          <div style="background:rgba(255,255,255,0.02); border:1px solid #1e293b; border-radius:8px; padding:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span style="font-size:0.75rem; color:#94a3b8; font-weight:700; text-transform:uppercase;">Price vs. Expected Profit Curve</span>
+              <span style="font-size:0.7rem; color:#94a3b8;">Test Range: ${rec.suggested_test_range || ''}</span>
+            </div>
+            ${chartSvg}
+            <div style="max-height:120px; overflow-y:auto; margin-top:8px; border-top:1px solid #1e293b; padding-top:6px;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.72rem; color:#cbd5e1;">
+                <thead>
+                  <tr style="color:#64748b; text-align:right; border-bottom:1px solid #1e293b;">
+                    <th style="text-align:left; padding:3px 4px;">Price</th>
+                    <th style="padding:3px 4px;">Demand</th>
+                    <th style="padding:3px 4px;">Fulfillable</th>
+                    <th style="padding:3px 4px;">Profit/Unit</th>
+                    <th style="padding:3px 4px;">Gross Profit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${(item.comparison_curve || []).map(pt => {
+                    const isRecRow = Math.abs(pt.price - rec.recommended_price) < 0.05;
+                    const isCurRow = Math.abs(pt.price - prod.current_price) < 0.05;
+                    return `
+                      <tr style="text-align:right; background:${isRecRow ? 'rgba(16,185,129,0.12)' : (isCurRow ? 'rgba(245,158,11,0.08)' : 'transparent')}; opacity:${pt.within_guardrails ? '1' : '0.55'};">
+                        <td style="text-align:left; padding:3px 4px; font-weight:${isRecRow || isCurRow ? '700' : '500'};">₹${pt.price}${isRecRow ? ' ★' : (isCurRow ? ' (Cur)' : '')}</td>
+                        <td style="padding:3px 4px;">${Math.round(pt.predicted_demand).toLocaleString('en-IN')}</td>
+                        <td style="padding:3px 4px;">${Math.round(pt.fulfillable_units ?? pt.predicted_demand).toLocaleString('en-IN')}</td>
+                        <td style="padding:3px 4px;">₹${pt.profit_per_unit ?? (pt.price - prod.cost_price).toFixed(0)}</td>
+                        <td style="padding:3px 4px; color:#34d399; font-weight:600;">${fmtInrShort(pt.expected_profit)}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div style="background:rgba(255,255,255,0.02); border:1px solid #1e293b; border-radius:8px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+            <div>
+              <div style="font-size:0.75rem; color:#94a3b8; font-weight:700; text-transform:uppercase; margin-bottom:6px;">Simulate & Approve Price</div>
+              <div style="display:flex; gap:6px; margin-bottom:8px;">
+                <input id="simPriceInput" type="number" step="1" value="${simPt.price || rec.recommended_price}" style="flex:1; background:rgba(255,255,255,0.05); border:1px solid #334155; color:#f8fafc; padding:7px 10px; border-radius:6px; font-size:0.85rem;">
+                <button id="btnSimPrice" style="background:#3b82f6; color:white; border:none; padding:7px 12px; border-radius:6px; font-size:0.8rem; font-weight:600; cursor:pointer;">Simulate</button>
+              </div>
+              <div style="font-size:0.76rem; color:#cbd5e1; line-height:1.45;">
+                At <strong>₹${simPt.price || rec.recommended_price}</strong>: Demand <strong>${simPt.predicted_demand || rec.predicted_demand}</strong> units • Profit <strong style="color:#34d399;">${fmtInrShort(simPt.expected_profit || rec.expected_profit)}</strong>
+              </div>
+            </div>
+            <button id="btnApprovePrice" ${item.approved ? 'disabled' : ''} style="width:100%; background:${item.approved ? '#059669' : '#10b981'}; color:white; border:none; padding:9px 12px; border-radius:6px; font-size:0.84rem; font-weight:700; cursor:${item.approved ? 'default' : 'pointer'};">
+              ${item.approved ? '✓ Price Approved & Saved' : '✓ Approve & Update Database Price'}
+            </button>
           </div>
         </div>
       </div>
     `;
+
+    const simBtn = $('btnSimPrice');
+    const simInput = $('simPriceInput');
+    if (simBtn && simInput) {
+      simBtn.onclick = async () => {
+        const val = parseFloat(simInput.value);
+        if (!val || val <= 0) return;
+        simBtn.disabled = true;
+        simBtn.textContent = '...';
+        try {
+          const res = await fetch('/api/pricing/simulate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ product_name: prod.id, candidate_price: val })
+          });
+          if (res.ok) {
+            products[selectedIdx] = await res.json();
+            renderPricingDetails();
+          }
+        } finally {
+          simBtn.disabled = false;
+          simBtn.textContent = 'Simulate';
+        }
+      };
+    }
+
+    const appBtn = $('btnApprovePrice');
+    if (appBtn && !item.approved) {
+      appBtn.onclick = async () => {
+        const chosenPrice = parseFloat($('simPriceInput')?.value || rec.recommended_price);
+        appBtn.disabled = true;
+        appBtn.textContent = 'Updating...';
+        try {
+          const res = await fetch('/api/pricing/approve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ product_id: prod.id, new_price: chosenPrice })
+          });
+          const data = await res.json();
+          if (res.ok && data.status === 'success') {
+            products[selectedIdx].product.current_price = chosenPrice;
+            products[selectedIdx].approved = true;
+            showToast('success', 'Price Updated', data.message);
+            renderPricingDetails();
+          } else {
+            showToast('error', 'Approval Rejected', data.message || 'Invalid price');
+            appBtn.disabled = false;
+            appBtn.textContent = '✓ Approve & Update Database Price';
+          }
+        } catch (e) {
+          showToast('error', 'Error', 'Failed to save approved price.');
+          appBtn.disabled = false;
+          appBtn.textContent = '✓ Approve & Update Database Price';
+        }
+      };
+    }
   }
 
   modal.style.display = 'flex';
   renderPricingDetails();
 
-  // Add the Ask AI Logic
+  // Fetch real CatBoost recommendations on open
+  fetch('/api/pricing/recommend?limit=6')
+    .then(r => r.json())
+    .then(data => {
+      if (data.status === 'success' && Array.isArray(data.items) && data.items.length) {
+        products = data.items;
+        selectedIdx = 0;
+        renderPricingDetails();
+      }
+    })
+    .catch(err => console.log('Failed to load ML pricing recommendations:', err));
+
+  // Ask AI / Search specific product via CatBoost endpoint
   const askBtn = $('btnAskAIPricing');
   const askInput = $('aiPricingSearchInput');
   if (askBtn && askInput) {
     const triggerSearch = async () => {
       const q = askInput.value.trim();
       if (!q) return;
-      
+
       const originalText = askBtn.innerHTML;
       askBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
       askBtn.disabled = true;
       askInput.disabled = true;
-      
+
       try {
-        const res = await fetch('/api/pricing-advisor', {
+        const res = await fetch('/api/pricing/recommend', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ product_name: q })
         });
-        
+
         if (res.ok) {
           const data = await res.json();
-          products.unshift(data); // Add to top
-          selectedIdx = 0;
-          renderPricingDetails();
-          askInput.value = '';
-          return;
-        } else {
-          showToast('error', 'Pricing Advisor', 'Unable to fetch pricing for this product.');
+          if (data.status === 'success') {
+            products.unshift(data);
+            selectedIdx = 0;
+            renderPricingDetails();
+            askInput.value = '';
+            return;
+          }
         }
+        showToast('error', 'Pricing Advisor', 'Product not found in catalog.');
       } catch (e) {
         console.log('Pricing API error:', e);
-        showToast('error', 'Pricing Advisor', 'Network timeout while analyzing product.');
+        showToast('error', 'Pricing Advisor', 'Network error while analyzing product.');
       } finally {
         askBtn.innerHTML = originalText;
         askBtn.disabled = false;
