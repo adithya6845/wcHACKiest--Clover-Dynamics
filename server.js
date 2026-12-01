@@ -17,6 +17,7 @@ const PORT = process.env.NODE_PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
 const LEDGER_PATH = path.join(DATA_DIR, 'ledger.xlsx');
 const COLLECTIONS_PATH = path.join(DATA_DIR, 'collections.xlsx');
+const COLLECTIONS_CALLS_PATH = path.join(DATA_DIR, 'collections_calls.xlsx');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 
 app.use(express.json());
@@ -275,7 +276,7 @@ async function getCollectionsWorkbook() {
       'Timestamp', 'CustomerID', 'Name', 'InvoiceID', 'Outcome', 'AmountPromised',
       'PromiseDate', 'ClaimedAmount', 'PaymentMode', 'PendingBefore', 'PendingAfter',
       'CallbackTime', 'Reason', 'Notes', 'CallStatus', 'DurationSec', 'ExecutionId',
-      'VerifiedBy', 'Source'
+      'VerifiedBy', 'Source', 'Transcript'
     ]);
     applySheetFormatting(logSheet, false);
 
@@ -331,8 +332,8 @@ async function pollBolnaExecution(executionId, customerId) {
       const data = await res.json();
       const status = (data.status || '').toLowerCase();
 
-      // In-progress states
-      if (status === 'in-progress' || status === 'ringing' || status === 'queued' || status === 'initiated') {
+      // In-progress states (also keep polling briefly on call-disconnected until Bolna populates duration/transcript)
+      if (status === 'in-progress' || status === 'ringing' || status === 'queued' || status === 'initiated' || (status === 'call-disconnected' && pollCount < 6)) {
         activeCallWatchers.set(executionId, {
           status: 'in-progress',
           duration: data.conversation_duration || 0
@@ -340,11 +341,12 @@ async function pollBolnaExecution(executionId, customerId) {
         return;
       }
 
-      // Terminal completed states (including call-disconnected)
+      // Terminal completed states
       if (status === 'completed' || status === 'done' || status === 'call-disconnected') {
         clearInterval(timer);
         const duration = Math.round(data.conversation_duration || (data.telephony_data && data.telephony_data.duration) || 0);
-        const summary = data.summary || 'Call completed successfully';
+        const transcriptText = String(data.transcript || '').trim();
+        const summary = data.summary || (transcriptText ? transcriptText.replace(/\s+/g, ' ').slice(0, 140) + (transcriptText.length > 140 ? '...' : '') : 'Call completed successfully');
 
         activeCallWatchers.set(executionId, {
           status: 'completed',
@@ -352,9 +354,18 @@ async function pollBolnaExecution(executionId, customerId) {
           summary: summary
         });
 
+        // Also sync with Python FastAPI backend so bolna_calls & transcript extraction run
+        try {
+          const pyPort = process.env.PORT || '8080';
+          await fetch(`http://127.0.0.1:${pyPort}/api/bolna/call/${executionId}?sync=true`).catch(() => {});
+        } catch (_) {}
+
         await runCollectionsExclusive(async () => {
           const workbook = await getCollectionsWorkbook();
           const logSheet = workbook.getWorksheet('CollectionsLog');
+          if (logSheet && !logSheet.getRow(1).getCell(20).value) {
+            logSheet.getRow(1).getCell(20).value = 'Transcript';
+          }
           let hasOutcome = false;
 
           logSheet.eachRow((row, rowNumber) => {
@@ -366,38 +377,52 @@ async function pollBolnaExecution(executionId, customerId) {
             }
           });
 
+          const recSheet = workbook.getWorksheet('Receivables');
+          let custRow = null;
+          recSheet.eachRow((r, idx) => {
+            if (idx === 1) return;
+            if (String(r.getCell(1).value).toLowerCase() === String(customerId).toLowerCase()) {
+              custRow = r;
+            }
+          });
+          const custName = custRow ? custRow.getCell(2).value : '';
+          const invId = custRow ? custRow.getCell(5).value : '';
+          const pending = custRow ? custRow.getCell(7).value : 0;
+
           if (!hasOutcome) {
             const nowStr = formatDateTime();
-            const recSheet = workbook.getWorksheet('Receivables');
-            let custRow = null;
-            recSheet.eachRow((r, idx) => {
-              if (idx === 1) return;
-              if (String(r.getCell(1).value).toLowerCase() === String(customerId).toLowerCase()) {
-                custRow = r;
-              }
-            });
-            const custName = custRow ? custRow.getCell(2).value : '';
-            const invId = custRow ? custRow.getCell(5).value : '';
-            const pending = custRow ? custRow.getCell(7).value : 0;
-
             logSheet.addRow([
               nowStr, customerId, custName, invId, 'call_completed_no_outcome',
               '', '', '', '', pending, pending, '', '',
-              `Meera call completed (${duration}s). ${summary}`,
-              'completed', duration, executionId, '', 'bolna_watcher'
+              `Meera call completed (${duration}s).`,
+              'completed', duration, executionId, '', 'bolna_watcher', transcriptText
             ]);
             await saveCollectionsWorkbook(workbook);
           } else {
-            // Update call duration & status in log
+            // Update call duration, status & transcript in log
             logSheet.eachRow((row, rowNumber) => {
               if (rowNumber === 1) return;
               if (row.getCell(17).value === executionId) {
                 row.getCell(15).value = 'completed';
                 row.getCell(16).value = duration;
+                if (transcriptText) row.getCell(20).value = transcriptText;
               }
             });
             await saveCollectionsWorkbook(workbook);
           }
+
+          await upsertCustomerCallExcel({
+            timestamp: formatDateTime(),
+            executionId,
+            customerId,
+            customerName: custName,
+            invoiceId: invId,
+            callStatus: 'completed',
+            duration,
+            notes: `Meera call completed (${duration}s).`,
+            transcript: transcriptText,
+            source: 'bolna_watcher'
+          });
         });
         return;
       }
@@ -454,6 +479,71 @@ async function pollBolnaExecution(executionId, customerId) {
 // 3. COLLECTIONS AGENT API ENDPOINTS
 // ─────────────────────────────────────────────────────────────────────────────
 
+async function upsertCustomerCallExcel(entry) {
+  try {
+    const wb = new ExcelJS.Workbook();
+    if (fs.existsSync(COLLECTIONS_CALLS_PATH)) {
+      await wb.xlsx.readFile(COLLECTIONS_CALLS_PATH);
+    }
+    let sheet = wb.getWorksheet('CustomerCalls');
+    if (!sheet) {
+      sheet = wb.addWorksheet('CustomerCalls');
+      sheet.addRow([
+        'Timestamp', 'ExecutionId', 'CustomerID', 'CustomerName', 'InvoiceID',
+        'Phone', 'CallStatus', 'DurationSec', 'Outcome', 'AmountPromised',
+        'PromiseDate', 'PaymentMode', 'Notes', 'Transcript', 'Source'
+      ]);
+    }
+    const execId = String(entry.executionId || '').trim();
+    let targetRow = null;
+    if (execId) {
+      sheet.eachRow((row, idx) => {
+        if (idx === 1) return;
+        if (String(row.getCell(2).value || '').trim() === execId) {
+          targetRow = row;
+        }
+      });
+    }
+    if (!targetRow) {
+      sheet.addRow([
+        entry.timestamp || formatDateTime(),
+        execId,
+        entry.customerId || '',
+        entry.customerName || '',
+        entry.invoiceId || '',
+        entry.phone || '',
+        entry.callStatus || 'in-progress',
+        entry.duration || 0,
+        entry.outcome || 'call_started',
+        entry.amountPromised || '',
+        entry.promiseDate || '',
+        entry.paymentMode || '',
+        entry.notes || '',
+        entry.transcript || '',
+        entry.source || 'bolna'
+      ]);
+    } else {
+      if (entry.timestamp) targetRow.getCell(1).value = entry.timestamp;
+      if (entry.customerId) targetRow.getCell(3).value = entry.customerId;
+      if (entry.customerName) targetRow.getCell(4).value = entry.customerName;
+      if (entry.invoiceId) targetRow.getCell(5).value = entry.invoiceId;
+      if (entry.phone) targetRow.getCell(6).value = entry.phone;
+      if (entry.callStatus) targetRow.getCell(7).value = entry.callStatus;
+      if (entry.duration !== undefined && entry.duration !== null) targetRow.getCell(8).value = entry.duration;
+      if (entry.outcome) targetRow.getCell(9).value = entry.outcome;
+      if (entry.amountPromised !== undefined && entry.amountPromised !== '') targetRow.getCell(10).value = entry.amountPromised;
+      if (entry.promiseDate) targetRow.getCell(11).value = entry.promiseDate;
+      if (entry.paymentMode) targetRow.getCell(12).value = entry.paymentMode;
+      if (entry.notes) targetRow.getCell(13).value = entry.notes;
+      if (entry.transcript) targetRow.getCell(14).value = entry.transcript;
+      if (entry.source) targetRow.getCell(15).value = entry.source;
+    }
+    await wb.xlsx.writeFile(COLLECTIONS_CALLS_PATH);
+  } catch (err) {
+    console.warn('[collections_calls.xlsx] Write skipped:', err.message);
+  }
+}
+
 // GET /api/collections/receivables - Fetch all receivables & their timeline logs
 app.get('/api/collections/receivables', async (req, res) => {
   try {
@@ -478,7 +568,8 @@ app.get('/api/collections/receivables', async (req, res) => {
           notes: row.getCell(14).value,
           call_status: row.getCell(15).value,
           duration: row.getCell(16).value,
-          execution_id: row.getCell(17).value
+          execution_id: row.getCell(17).value,
+          transcript: row.getCell(20).value || ''
         });
       });
     }
@@ -731,6 +822,19 @@ app.post('/api/collections/call', async (req, res) => {
         'in-progress', 0, executionId, '', 'bolna'
       ]);
       await saveCollectionsWorkbook(wb);
+      await upsertCustomerCallExcel({
+        timestamp: nowStr,
+        executionId,
+        customerId: customer.CustomerID,
+        customerName: customer.Name,
+        invoiceId: customer.InvoiceID,
+        phone: targetPhone,
+        callStatus: 'in-progress',
+        duration: 0,
+        outcome: 'call_started',
+        notes: `Outbound call initiated with Agent Meera to ${targetPhone}`,
+        source: 'bolna'
+      });
     });
 
     // Start post-call watcher in background
@@ -1246,6 +1350,19 @@ Katha AI Finance Team`;
       ]);
 
       await saveCollectionsWorkbook(wb);
+      await upsertCustomerCallExcel({
+        timestamp: nowStr,
+        executionId,
+        customerId: customer.CustomerID,
+        customerName: customer.Name,
+        invoiceId: customer.InvoiceID,
+        phone: targetPhone,
+        callStatus: 'in-progress',
+        duration: 0,
+        outcome: 'call_started',
+        notes: `Outbound call initiated with Agent Meera to ${targetPhone}`,
+        source: 'bolna'
+      });
     });
 
     res.json({
