@@ -200,6 +200,54 @@ def get_pricing_advice(product_name: str) -> Any:
 
 
 @mcp.tool()
+def ml_recommend_price(product_name: str = "", min_margin_pct: float = 12.0, limit: int = 6) -> Any:
+    """Run the CatBoost + SHAP dynamic pricing optimizer for a product (or top products if omitted)."""
+    _ensure_initialized()
+    return _unwrap(api.api_pricing_recommend_get(product_name=product_name or None, min_margin_pct=min_margin_pct, limit=limit))
+
+
+@mcp.tool()
+def ml_simulate_price(
+    product_name: str,
+    candidate_price: float | None = None,
+    competitor_price: float | None = None,
+    stock_override: int | None = None,
+    min_margin_pct: float = 12.0,
+) -> Any:
+    """Simulate predicted demand, revenue, profit, and SHAP drivers across candidate prices."""
+    _ensure_initialized()
+    return _unwrap(
+        api.api_pricing_simulate(
+            api.PricingSimulateRequest(
+                product_name=product_name,
+                candidate_price=candidate_price,
+                competitor_price=competitor_price,
+                stock_override=stock_override,
+                min_margin_pct=min_margin_pct,
+            )
+        )
+    )
+
+
+@mcp.tool()
+def approve_recommended_price(product_id: str, new_price: float, notes: str = "") -> Any:
+    """Approve and persist a new selling price into products.DefaultSellingPrice in sme_data.db."""
+    _ensure_initialized()
+    return _unwrap(
+        api.api_pricing_approve(
+            api.PricingApproveRequest(product_id=product_id, new_price=new_price, notes=notes)
+        )
+    )
+
+
+@mcp.tool()
+def get_pricing_model_info() -> Any:
+    """Get CatBoost pricing model evaluation metrics (MAE, RMSE, R2) and dataset inspection report."""
+    _ensure_initialized()
+    return _unwrap(api.api_pricing_model_info())
+
+
+@mcp.tool()
 def get_growth_advice(query: str) -> Any:
     """Get AI growth strategy recommendations for a business goal or question."""
     _ensure_initialized()
