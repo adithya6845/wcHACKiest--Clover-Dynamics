@@ -3720,42 +3720,42 @@ function openCollectionsAgentModal(d) {
           sub: fmtAmount
         });
 
-        // 2. Events from CollectionsLog (item.timeline)
+        // 2. Only Promises & Commitments in Recent Timeline
+        const commitmentOutcomes = new Set(['promise_to_pay', 'payment_claimed', 'payment_received']);
+        const transcriptEntries = [];
+        const seenExecIds = new Set();
+
         if (item.timeline && Array.isArray(item.timeline) && item.timeline.length > 0) {
           item.timeline.forEach(log => {
             const logDate = formatShortDate(log.timestamp);
-            let title = log.notes || log.outcome;
-            let sub = '';
-
-            if (log.outcome === 'promise_to_pay') {
-              title = `Promise to pay recorded`;
-              sub = `₹${(parseFloat(log.amount_promised) || amount).toLocaleString('en-IN')} by ${log.promise_date || ''}`;
-            } else if (log.outcome === 'payment_claimed') {
-              title = `Payment claimed (Verification pending)`;
-              sub = `Claimed: ₹${(parseFloat(log.claimed_amount) || amount).toLocaleString('en-IN')}`;
-            } else if (log.outcome === 'payment_received') {
-              title = `Payment received & verified`;
-              sub = `₹${(parseFloat(log.claimed_amount) || amount).toLocaleString('en-IN')}`;
-            } else if (log.outcome === 'reminder_sent_email') {
-              title = `Reminder sent (Email)`;
-            } else if (log.outcome === 'call_started') {
-              title = `Outbound call initiated (Meera)`;
+            if (log.transcript && String(log.transcript).trim()) {
+              const exKey = log.execution_id || `${logDate}_${String(log.transcript).slice(0, 20)}`;
+              if (!seenExecIds.has(exKey)) {
+                seenExecIds.add(exKey);
+                transcriptEntries.push({
+                  date: logDate,
+                  duration: log.duration || 0,
+                  transcript: String(log.transcript).trim()
+                });
+              }
             }
 
+            if (!commitmentOutcomes.has(log.outcome)) return;
+
+            let title = log.notes || log.outcome;
+            let sub = '';
+            if (log.outcome === 'promise_to_pay') {
+              title = 'Promise to pay recorded';
+              sub = `₹${(parseFloat(log.amount_promised) || amount).toLocaleString('en-IN')} by ${log.promise_date || ''}`;
+            } else if (log.outcome === 'payment_claimed') {
+              title = 'Payment claimed (Verification pending)';
+              sub = `Claimed: ₹${(parseFloat(log.claimed_amount) || amount).toLocaleString('en-IN')}`;
+            } else if (log.outcome === 'payment_received') {
+              title = 'Payment received & verified';
+              sub = `₹${(parseFloat(log.claimed_amount) || amount).toLocaleString('en-IN')}`;
+            }
             events.push({ date: logDate, title, sub });
           });
-        } else {
-          // If no log yet, add default reminder if overdue > 5
-          if (overdue > 5) {
-            const today = new Date();
-            const d = new Date(today);
-            d.setDate(d.getDate() - Math.max(2, overdue - 5));
-            events.push({
-              date: formatShortDate(d),
-              title: 'Reminder sent (Email)',
-              sub: ''
-            });
-          }
         }
 
         // 3. Auto-add "Escalation recommended" when overdue >= 30, >=3 failed attempts, or refused
@@ -3769,8 +3769,8 @@ function openCollectionsAgentModal(d) {
           });
         }
 
-        // Render timeline HTML
-        timelineContainer.innerHTML = events.map(ev => `
+        // Render timeline HTML (promises & commitments only) + Call Transcript dropdown
+        let html = events.map(ev => `
           <div style="display:flex; gap:12px;">
             <span style="color:#64748b; width:45px;">${ev.date}</span>
             <div style="flex:1;">
@@ -3779,6 +3779,48 @@ function openCollectionsAgentModal(d) {
             </div>
           </div>
         `).join('');
+
+        html += `<div id="colTranscriptDropdownWrap" style="margin-top:6px;"></div>`;
+        timelineContainer.innerHTML = html;
+
+        const renderTranscriptDropdown = (list) => {
+          const wrap = $('colTranscriptDropdownWrap');
+          if (!wrap || !list.length) return;
+          wrap.innerHTML = `
+            <details style="background:rgba(15,23,42,0.7); border:1px solid #334155; border-radius:8px; padding:8px 10px;">
+              <summary style="cursor:pointer; font-weight:600; color:#93c5fd; font-size:0.75rem; outline:none;">
+                📞 Call Transcript (${list.length})
+              </summary>
+              <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px; max-height:180px; overflow-y:auto;">
+                ${list.map(t => `
+                  <div style="border-top:1px solid #1e293b; padding-top:6px;">
+                    <div style="color:#94a3b8; font-size:0.7rem; margin-bottom:4px;">${t.date}${t.duration ? ` · ${t.duration}s` : ''}</div>
+                    <pre style="margin:0; white-space:pre-wrap; font-family:inherit; font-size:0.72rem; color:#e2e8f0; line-height:1.45;">${t.transcript}</pre>
+                  </div>
+                `).join('')}
+              </div>
+            </details>
+          `;
+        };
+
+        if (transcriptEntries.length > 0) {
+          renderTranscriptDropdown(transcriptEntries);
+        } else {
+          fetch(`/api/bolna/customer/${encodeURIComponent(item.CustomerID)}`)
+            .then(r => r.ok ? r.json() : [])
+            .then(calls => {
+              if (!Array.isArray(calls)) return;
+              const fromDb = calls
+                .filter(c => c.transcript && String(c.transcript).trim())
+                .map(c => ({
+                  date: formatShortDate(c.created_at || new Date()),
+                  duration: c.conversation_duration || 0,
+                  transcript: String(c.transcript).trim()
+                }));
+              if (fromDb.length) renderTranscriptDropdown(fromDb);
+            })
+            .catch(() => {});
+        }
       }
     }
 

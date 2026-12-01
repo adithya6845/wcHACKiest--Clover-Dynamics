@@ -735,18 +735,22 @@ def extract_and_update_collections_from_transcript(execution_id: str, customer_i
             pass
 
     if outcome == "call_completed" and transcript and len(transcript) > 30:
-        system_prompt = """Analyze this voice call transcript between debt collections agent Meera and a customer.
-Extract the collection outcome. Return strictly valid JSON:
-{
+        today_iso = datetime.now().strftime("%Y-%m-%d")
+        system_prompt = f"""Analyze this voice call transcript (may be Hindi, Hinglish, or English) between debt collections agent Meera and a customer.
+Today's date is {today_iso}. If the customer says "in 5 days" or "पाँच दिन बाद", compute the exact YYYY-MM-DD date from today.
+Extract the collection outcome. Return strictly valid JSON (no markdown):
+{{
   "outcome": "promise_to_pay",
-  "amount": 50000.0,
-  "date": "2026-11-28",
+  "amount": 2000.0,
+  "date": "2026-12-06",
   "payment_mode": "UPI",
   "reason": "none"
-}"""
+}}"""
         user_query = f"Transcript:\n{transcript}"
         try:
             res = format_with_nvidia(system_prompt, user_query)
+            if not res:
+                res = call_gemma(system_prompt, user_query)
             clean_res = re.sub(r'```json\s*', '', res)
             clean_res = re.sub(r'```\s*', '', clean_res).strip()
             p = json.loads(clean_res)
@@ -765,6 +769,26 @@ Extract the collection outcome. Return strictly valid JSON:
         execution_id=execution_id,
         notes=f"Voice call collection update ({execution_id[:8] if execution_id else 'call'})"
     )
+
+    if outcome in ("promise_to_pay", "payment_claimed", "disputed", "callback_requested", "refused_to_pay"):
+        try:
+            node_port = os.environ.get("NODE_PORT", "3000").strip()
+            secret = os.environ.get("LEDGER_SECRET", "").strip()
+            requests.post(
+                f"http://127.0.0.1:{node_port}/api/collections/outcome",
+                json={
+                    "customer_id": customer_id,
+                    "outcome": outcome,
+                    "amount": amount_val,
+                    "date": date_val,
+                    "payment_mode": "UPI",
+                    "execution_id": execution_id,
+                },
+                headers={"Authorization": f"Bearer {secret}"} if secret else {},
+                timeout=3,
+            )
+        except Exception:
+            pass
 
 
 def process_bolna_execution_update(execution_id: str, data: dict) -> dict:
