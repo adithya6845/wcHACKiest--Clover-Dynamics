@@ -1,0 +1,59 @@
+{
+  "model_type": "CatBoostRegressor",
+  "target": "daily_qty_sold",
+  "feature_schema_version": 2,
+  "trained_at": "2026-12-01T17:31:41.239380",
+  "validation_split": {
+    "type": "chronological",
+    "train_dates": "2025-05-02 to 2025-05-24 (7270 rows)",
+    "test_dates": "2025-05-25 to 2025-05-31 (2242 rows)"
+  },
+  "metrics": {
+    "mae": 13.359,
+    "rmse": 27.464,
+    "r2": 0.5873
+  },
+  "data_report": {
+    "available_data": {
+      "products_count": 400,
+      "inventory_count": 400,
+      "sales_rows": 20000,
+      "duplicate_sale_ids": 0,
+      "skus_with_sales": 400,
+      "sales_date_range": "2025-05-01 to 2025-05-31",
+      "skus_with_purchase_order_cost": 339,
+      "price_history_csv_rows": 109,
+      "max_unique_prices_per_sku_in_sales_raw": 1
+    },
+    "audit_findings": {
+      "synthetic_rows_in_training": 0,
+      "leakage_free_features": "Uses only causal prior-day lags (lag_1d_qty, rolling_7d_avg_qty) from SalesDate < target_date.",
+      "is_price_variation_sufficient": false,
+      "confidence_level": "low",
+      "reliability_status": "limited_price_history",
+      "reliability_warning": "Historical sales_raw contains only 1 selling price per SKU (May 2025), so the model has NOT learned product-specific price elasticity from sales_raw. Candidate-price demand shifts use provisional category-level elasticity estimates from price_history.csv. Collect multi-price sales history for SKU-level elasticity."
+    },
+    "training_dataset": {
+      "rows": 9512,
+      "unique_skus": 400,
+      "date_range": "2025-05-02 to 2025-05-31",
+      "features": [
+        "unit_price",
+        "cost_price",
+        "margin_pct",
+        "stock_level",
+        "reorder_point",
+        "lag_1d_qty",
+        "rolling_7d_avg_qty",
+        "day_of_week",
+        "is_weekend",
+        "day_of_month",
+        "is_promo_period",
+        "category_elasticity",
+        "category"
+      ],
+      "target": "daily_qty_sold",
+      "provisional_category_elasticity_median": 0.56
+    }
+  }
+}
