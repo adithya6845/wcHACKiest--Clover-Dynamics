@@ -2624,7 +2624,8 @@ def api_chat(req: ChatRequest):
     
     is_lowest_product_query = any(k in msg for k in [
         'lowest product', 'lowest stock', 'out of stock', 'lowest in stock', 'lowest inventory',
-        'knife'
+        'low in my inventory', 'low inventory', 'low stock', 'low in stock', 'running low',
+        'which product is low', 'knife'
     ])
 
     matched_suppliers = []
@@ -2881,6 +2882,95 @@ def parse_llm_json(raw_text: str) -> dict:
     if match:
         return json.loads(match.group(1))
     return json.loads(t)
+
+class PricingRecommendRequest(BaseModel):
+    product_name: str | None = None
+    min_margin_pct: float = 12.0
+    limit: int = 6
+
+
+class PricingSimulateRequest(BaseModel):
+    product_name: str
+    candidate_price: float | None = None
+    competitor_price: float | None = None
+    stock_override: int | None = None
+    min_margin_pct: float = 12.0
+    seasonality_index: float = 1.0
+
+
+class PricingApproveRequest(BaseModel):
+    product_id: str
+    new_price: float
+    approved_by: str = "merchant"
+    notes: str = ""
+
+
+@app.get("/api/pricing/model-info")
+def api_pricing_model_info():
+    import pricing_ml
+    _, meta, _ = pricing_ml.load_or_train_model(DB_PATH)
+    return JSONResponse({"status": "success", **meta})
+
+
+@app.get("/api/pricing/recommend")
+def api_pricing_recommend_get(product_name: str | None = None, min_margin_pct: float = 12.0, limit: int = 6):
+    import pricing_ml
+    if product_name:
+        res = pricing_ml.simulate_price_curve(product_name, min_margin_pct=min_margin_pct, db_path=DB_PATH)
+        if res.get("status") == "error":
+            return JSONResponse(res, status_code=404)
+        return JSONResponse(res)
+    items = pricing_ml.get_top_pricing_recommendations(limit=limit, db_path=DB_PATH)
+    _, meta, _ = pricing_ml.load_or_train_model(DB_PATH)
+    return JSONResponse({"status": "success", "items": items, "model_info": meta})
+
+
+@app.post("/api/pricing/recommend")
+def api_pricing_recommend_post(req: PricingRecommendRequest):
+    import pricing_ml
+    if req.product_name:
+        res = pricing_ml.simulate_price_curve(req.product_name, min_margin_pct=req.min_margin_pct, db_path=DB_PATH)
+        if res.get("status") == "error":
+            return JSONResponse(res, status_code=404)
+        return JSONResponse(res)
+    items = pricing_ml.get_top_pricing_recommendations(limit=req.limit, db_path=DB_PATH)
+    _, meta, _ = pricing_ml.load_or_train_model(DB_PATH)
+    return JSONResponse({"status": "success", "items": items, "model_info": meta})
+
+
+@app.post("/api/pricing/simulate")
+def api_pricing_simulate(req: PricingSimulateRequest):
+    import pricing_ml
+    res = pricing_ml.simulate_price_curve(
+        product_query=req.product_name,
+        candidate_price=req.candidate_price,
+        competitor_price=req.competitor_price,
+        stock_override=req.stock_override,
+        min_margin_pct=req.min_margin_pct,
+        seasonality_index=req.seasonality_index,
+        db_path=DB_PATH,
+    )
+    if res.get("status") == "error":
+        return JSONResponse(res, status_code=404)
+    return JSONResponse(res)
+
+
+@app.post("/api/pricing/approve")
+def api_pricing_approve(req: PricingApproveRequest):
+    import pricing_ml
+    res = pricing_ml.approve_recommended_price(
+        product_id=req.product_id,
+        new_price=req.new_price,
+        approved_by=req.approved_by,
+        notes=req.notes,
+        db_path=DB_PATH,
+    )
+    if res.get("status") == "error":
+        return JSONResponse(res, status_code=400)
+    global _kpi_cache
+    _kpi_cache = None
+    return JSONResponse(res)
+
 
 @app.post("/api/pricing-advisor")
 def api_pricing_advisor(req: PricingRequest):
