@@ -3247,6 +3247,12 @@ def api_pricing_recommend_post(req: PricingRecommendRequest):
 
 @app.post("/api/pricing/simulate")
 def api_pricing_simulate(req: PricingSimulateRequest):
+    if not req.product_name or not req.product_name.strip():
+        return JSONResponse({"status": "error", "message": "product_name is required"}, status_code=400)
+    if req.candidate_price is not None and req.candidate_price <= 0:
+        return JSONResponse({"status": "error", "message": "candidate_price must be greater than 0"}, status_code=400)
+    if req.min_margin_pct < 0 or req.min_margin_pct >= 95:
+        return JSONResponse({"status": "error", "message": "min_margin_pct must be between 0 and 95"}, status_code=400)
     import pricing_ml
     res = pricing_ml.simulate_price_curve(
         product_query=req.product_name,
@@ -3668,9 +3674,9 @@ Return ONLY a valid JSON object with this exact schema (do not include markdown 
 }}
 """
     try:
-        content = call_gemma(prompt, "Format the analysis into the requested JSON schema based on the email provided.")
+        content = format_with_nvidia(prompt, "Format the analysis into the requested JSON schema based on the email provided.")
         if not content:
-            content = format_with_nvidia(prompt, "Format the analysis into the requested JSON schema based on the email provided.")
+            content = call_gemma(prompt, "Format the analysis into the requested JSON schema based on the email provided.")
         if not content:
             raise ValueError("LLM API returned empty content")
         result = parse_llm_json(content)

@@ -4,7 +4,8 @@
   "description": "Real-time Bolna Ledger Agent backend with ExcelJS",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "proxy": "node observability/proxy.js 8081 8080"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

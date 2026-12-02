@@ -93,6 +93,16 @@ function initDate() {
 }
 
 // ─── NAVIGATION ───────────────────────────────────────────────────────────────
+function trackObsEvent(action, path) {
+  try {
+    fetch('/observability/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, path: path || '/ui/event' })
+    }).catch(() => {});
+  } catch (_) {}
+}
+
 function showPage(pageId) {
   if (!pageId) return;
   document.querySelectorAll('.page-view').forEach(v => v.classList.remove('active'));
@@ -106,6 +116,21 @@ function showPage(pageId) {
   document.querySelectorAll('.nav-item').forEach(item => {
     item.classList.toggle('active', item.getAttribute('data-target') === pageId);
   });
+  const obsPageNames = {
+    'dashboard': 'Dashboard opened',
+    'ai-chat': 'AI Advisor opened',
+    'sales-analytics': 'Sales Analytics opened',
+    'customers': 'Customers & Collections opened',
+    'suppliers': 'Suppliers & Purchases opened',
+    'inventory': 'Inventory Intelligence opened',
+    'expenses': 'Expenses opened',
+    'revenue-forecast': 'Cash Flow opened',
+    'reports': 'Fraud Guard opened',
+    'alerts': 'Alerts & Insights opened',
+    'goals': 'Goals & Growth opened',
+    'settings': 'Settings opened'
+  };
+  if (obsPageNames[pageId]) trackObsEvent(obsPageNames[pageId], '/ui/' + pageId);
   
   triggerChartResize(pageId);
 }
@@ -1746,10 +1771,18 @@ function bindTableControls(reportType) {
 
 // ─── ADVISOR MODALS (Pricing, Supplier, Simulator, Collections) ───────────────────────────
 function initAdvisorModals(d) {
+  const agentLabels = {
+    pricing: 'Pricing Agent opened',
+    supplier: 'Supplier Agent opened',
+    growth: 'Growth Agent opened',
+    collections: 'Collections Agent opened',
+    ledger: 'Ledger Agent opened'
+  };
   document.querySelectorAll('.btn-agent-trigger').forEach(btn => {
     btn.onclick = (e) => {
       e.preventDefault();
       const agent = btn.getAttribute('data-agent');
+      if (agentLabels[agent]) trackObsEvent(agentLabels[agent], '/ui/' + agent);
       if (agent === 'pricing') openPricingAdvisorModal();
       else if (agent === 'supplier') openSupplierAnalysisModal(d);
       else if (agent === 'growth') openGrowthSimulatorModal(d);
@@ -1757,9 +1790,14 @@ function initAdvisorModals(d) {
       else if (agent === 'ledger') openLedgerAgentModal(d);
     };
   });
+  const obsLink = document.getElementById('navObservabilityLink');
+  if (obsLink) {
+    obsLink.addEventListener('click', () => trackObsEvent('Observability page opened', '/observability'));
+  }
   document.querySelectorAll('.btn-call-ledger-agent, .btn-update-ledger-action, #btnUpdateLedgerHome').forEach(btn => {
     btn.onclick = (e) => {
       e.preventDefault();
+      trackObsEvent('Ledger Agent opened', '/ui/ledger');
       openLedgerAgentModal(d, true);
     };
   });
